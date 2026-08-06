@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+processed/
+input/
+*.jpg
+*.jpeg
+*.mp4
+.pytest_cache/
+.DS_Store

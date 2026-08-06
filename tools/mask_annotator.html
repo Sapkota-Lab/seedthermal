@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SeedThermal Mask Annotator</title>
+  <style>
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #111;
+      color: #f2f2f2;
+    }
+    main {
+      display: grid;
+      grid-template-columns: 300px 1fr;
+      min-height: 100vh;
+    }
+    aside {
+      padding: 16px;
+      background: #1d1d1d;
+      border-right: 1px solid #333;
+    }
+    label {
+      display: block;
+      margin: 14px 0 6px;
+      font-size: 13px;
+      color: #bbb;
+    }
+    input, select, button {
+      width: 100%;
+      box-sizing: border-box;
+      font: inherit;
+    }
+    button, select, input[type="range"] {
+      margin-bottom: 8px;
+    }
+    button {
+      padding: 10px 12px;
+      border: 1px solid #444;
+      border-radius: 6px;
+      background: #2d2d2d;
+      color: white;
+      cursor: pointer;
+    }
+    button:hover {
+      background: #3a3a3a;
+    }
+    .primary {
+      background: #1f6feb;
+      border-color: #2f81f7;
+    }
+    .danger {
+      background: #632424;
+      border-color: #8b3333;
+    }
+    .hint {
+      color: #aaa;
+      font-size: 13px;
+      line-height: 1.35;
+    }
+    .stage {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: auto;
+      padding: 24px;
+    }
+    .canvas-wrap {
+      position: relative;
+      width: 480px;
+      height: 640px;
+      outline: 1px solid #444;
+      background: #000;
+    }
+    canvas {
+      position: absolute;
+      inset: 0;
+      width: 480px;
+      height: 640px;
+      image-rendering: auto;
+    }
+    #maskCanvas {
+      opacity: 0.45;
+      cursor: crosshair;
+    }
+    .row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .status {
+      margin-top: 12px;
+      padding: 10px;
+      background: #151515;
+      border: 1px solid #333;
+      border-radius: 6px;
+      color: #ddd;
+      font-size: 13px;
+      min-height: 34px;
+    }
+  </style>
+</head>
+<body>
+<main>
+  <aside>
+    <h1>Mask Annotator</h1>
+    <p class="hint">Load one template, paint plant tissue white, then download left and right masks separately.</p>
+
+    <label for="fileInput">Template PNG</label>
+    <input id="fileInput" type="file" accept="image/png,image/jpeg">
+
+    <label for="sideSelect">Current Mask</label>
+    <select id="sideSelect">
+      <option value="left">left mask</option>
+      <option value="right">right mask</option>
+    </select>
+
+    <label for="brushSize">Brush Size: <span id="brushLabel">10</span> px</label>
+    <input id="brushSize" type="range" min="2" max="40" value="10">
+
+    <div class="row">
+      <button id="paintBtn" class="primary">Paint</button>
+      <button id="eraseBtn">Erase</button>
+    </div>
+    <button id="clearBtn" class="danger">Clear Current Mask</button>
+
+    <label>Download</label>
+    <button id="downloadLeft">Download Left Mask</button>
+    <button id="downloadRight">Download Right Mask</button>
+
+    <div class="status" id="status">No template loaded.</div>
+
+    <p class="hint">
+      Save downloaded masks into <code>processed/masks/S20260713</code>.
+      White pixels are measured; black pixels are ignored.
+    </p>
+  </aside>
+  <section class="stage">
+    <div class="canvas-wrap">
+      <canvas id="imageCanvas" width="480" height="640"></canvas>
+      <canvas id="maskCanvas" width="480" height="640"></canvas>
+    </div>
+  </section>
+</main>
+
+<script>
+const imageCanvas = document.getElementById("imageCanvas");
+const maskCanvas = document.getElementById("maskCanvas");
+const imageCtx = imageCanvas.getContext("2d");
+const maskCtx = maskCanvas.getContext("2d");
+const fileInput = document.getElementById("fileInput");
+const sideSelect = document.getElementById("sideSelect");
+const brushSize = document.getElementById("brushSize");
+const brushLabel = document.getElementById("brushLabel");
+const statusBox = document.getElementById("status");
+
+const masks = {
+  left: document.createElement("canvas"),
+  right: document.createElement("canvas"),
+};
+masks.left.width = masks.right.width = 480;
+masks.left.height = masks.right.height = 640;
+
+let templateStem = "";
+let drawing = false;
+let mode = "paint";
+
+function setStatus(text) {
+  statusBox.textContent = text;
+}
+
+function activeMaskContext() {
+  return masks[sideSelect.value].getContext("2d");
+}
+
+function redrawMask() {
+  maskCtx.clearRect(0, 0, 480, 640);
+  maskCtx.drawImage(masks[sideSelect.value], 0, 0);
+}
+
+function canvasPoint(event) {
+  const rect = maskCanvas.getBoundingClientRect();
+  const scaleX = maskCanvas.width / rect.width;
+  const scaleY = maskCanvas.height / rect.height;
+  return {
+    x: (event.clientX - rect.left) * scaleX,
+    y: (event.clientY - rect.top) * scaleY,
+  };
+}
+
+function paintAt(event) {
+  const { x, y } = canvasPoint(event);
+  const ctx = activeMaskContext();
+  const r = Number(brushSize.value);
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  if (mode === "paint") {
+    ctx.globalCompositeOperation = "source-over";
+    ctx.fillStyle = "white";
+  } else {
+    ctx.globalCompositeOperation = "destination-out";
+    ctx.fillStyle = "black";
+  }
+  ctx.fill();
+  ctx.restore();
+  redrawMask();
+}
+
+fileInput.addEventListener("change", () => {
+  const file = fileInput.files[0];
+  if (!file) return;
+  templateStem = file.name.replace(/_template\.png$/i, "").replace(/\.[^.]+$/, "");
+  const img = new Image();
+  img.onload = () => {
+    imageCtx.clearRect(0, 0, 480, 640);
+    imageCtx.drawImage(img, 0, 0, 480, 640);
+    for (const side of ["left", "right"]) {
+      masks[side].getContext("2d").clearRect(0, 0, 480, 640);
+    }
+    redrawMask();
+    setStatus(`Loaded ${file.name}. Paint ${sideSelect.value} plant tissue.`);
+  };
+  img.src = URL.createObjectURL(file);
+});
+
+sideSelect.addEventListener("change", () => {
+  redrawMask();
+  setStatus(`Editing ${sideSelect.value} mask.`);
+});
+
+brushSize.addEventListener("input", () => {
+  brushLabel.textContent = brushSize.value;
+});
+
+document.getElementById("paintBtn").addEventListener("click", () => {
+  mode = "paint";
+  setStatus("Paint mode.");
+});
+document.getElementById("eraseBtn").addEventListener("click", () => {
+  mode = "erase";
+  setStatus("Erase mode.");
+});
+document.getElementById("clearBtn").addEventListener("click", () => {
+  activeMaskContext().clearRect(0, 0, 480, 640);
+  redrawMask();
+  setStatus(`Cleared ${sideSelect.value} mask.`);
+});
+
+maskCanvas.addEventListener("pointerdown", (event) => {
+  drawing = true;
+  maskCanvas.setPointerCapture(event.pointerId);
+  paintAt(event);
+});
+maskCanvas.addEventListener("pointermove", (event) => {
+  if (drawing) paintAt(event);
+});
+maskCanvas.addEventListener("pointerup", () => {
+  drawing = false;
+});
+maskCanvas.addEventListener("pointercancel", () => {
+  drawing = false;
+});
+
+function downloadMask(side) {
+  if (!templateStem) {
+    setStatus("Load a template first.");
+    return;
+  }
+  const link = document.createElement("a");
+  link.download = `${templateStem}_${side}_mask.png`;
+  link.href = masks[side].toDataURL("image/png");
+  link.click();
+  setStatus(`Downloaded ${link.download}`);
+}
+
+document.getElementById("downloadLeft").addEventListener("click", () => downloadMask("left"));
+document.getElementById("downloadRight").addEventListener("click", () => downloadMask("right"));
+</script>
+</body>
+</html>
